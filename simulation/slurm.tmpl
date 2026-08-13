@@ -1,0 +1,36 @@
+#!/bin/bash
+
+<%
+# relative paths are not handled well by Slurm
+log.file = fs::path_expand(log.file)
+-%>
+
+
+#SBATCH --qos=<%= resources$qos %>
+#SBATCH --job-name=<%= job.name %>
+#SBATCH --output=<%= log.file %>
+#SBATCH --error=<%= log.file %>
+#SBATCH --time=<%= ceiling(resources$walltime / 60) %>
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=<%= resources$ncpus %>
+#SBATCH --mem=<%= resources$memory %>
+<%= if (!is.null(resources$partition)) sprintf(paste0("#SBATCH --partition='", resources$partition, "'")) %>
+<%= if (array.jobs) sprintf("#SBATCH --array=1-%i%%%i", nrow(jobs), resources$throttle) else "" %>
+
+## Initialize work environment
+module purge
+module load GCC/13.3.0
+module load R/4.5.0
+
+
+## Export value of DEBUGME environemnt var to slave
+export DEBUGME=<%= Sys.getenv("DEBUGME") %>
+## Due to different operating systems on frontend and compute nodes
+export RENV_PATHS_PREFIX="linux-rhel-8.10"
+## Tell the OS where the GCC 13.3.0 libraries live (important for Stan)
+export LD_LIBRARY_PATH=$(which g++ | sed 's|bin/g++|lib64|'):$LD_LIBRARY_PATH
+
+
+## Run R:
+## we merge R output with stdout from SLURM, which gets then logged via --output option
+Rscript -e 'batchtools::doJobCollection("<%= uri %>")'
