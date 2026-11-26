@@ -53,7 +53,7 @@ ggplot(dt, aes(x = time, y = value, color = bfun)) +
     linetype = "dashed", color = "grey40"
   ) +
   scale_x_continuous(
-    name = "Time",
+    name = "Time (weeks)",
     breaks = seq(0, 48, by = 8),
     expand = c(0, 0)
   ) +
@@ -65,7 +65,7 @@ ggplot(dt, aes(x = time, y = value, color = bfun)) +
     name = "Value",
     breaks = seq(-0.5, 1.25, by = 0.25),
   ) +
-  theme_bw(base_size = 13) +
+  theme_bw(base_size = 14) +
   theme(
     legend.position = "inside",
     legend.position.inside = c(0, 1),

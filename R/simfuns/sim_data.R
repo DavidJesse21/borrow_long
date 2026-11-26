@@ -229,6 +229,7 @@ sim_data_long_borrow = function(scenario,
 #' Often, visits do not occur at the exact planned time points but with some delay 
 #' or, more generally speaking, offset.
 #' This function randomly adds such "jitter" to the scheduled visit times.
+#' The probability distribution used for adding this jitter is motivated by the FocuSSced trial data.
 #' 
 #' @param x (`numeric()`)\cr
 #'   Vector of scheduled visit times for all subjects.

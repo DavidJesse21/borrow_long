@@ -20,7 +20,7 @@ scenarios = make_scenarios(
   mean_diff_hist = seq(-3, 3, by = 1)
 )
 
-dt = readRDS(fs$path("simulation", "sim_main", "results", "simres_main_2026-08-07", ext = "rds"))
+dt = readRDS(fs$path("simulation", "sim_main", "results", "simres_main_2026-11-23", ext = "rds"))
 
 # Compute T1E and power (rejection rates under H0 and H1 respectively)
 dt_t1e = dt[scenario.id %in% scenarios[ate_final == 0, scenario.id],
@@ -40,12 +40,67 @@ dt_power = dt[scenario.id %in% scenarios[ate_final == -4, scenario.id],
 
 # Type 1 error ----
 
-## Non-borrowing methods ----
-
-# Mean T1E for MMRM (current) and Splines (current), by outcome model
+# T1E for MMRM (current) and Splines (current), by outcome model
+# Since no historical data are involved, pooling is admissible
 dt_t1e[algo.id %chin% c("1", "3"),
        100 * mean(rejection),
        by = .(algo.id, mean_fun)]
+
+# T1E for rMAP models in exchangeability scenarios
+dt_t1e[algo.id %chin% c("4.1", "4.2") & n_hist > 30 & mean_diff_hist == 0,
+       .(algo.id, mean_fun, n_hist, rejection = 100 * rejection)] |>
+  _[order(mean_fun, n_hist, algo.id)]
+
+# T1E inflation when pooling (MMRM)
+dt_t1e[algo.id == "2" & n_hist > 30 & mean_diff_hist > 0,
+       .(algo.id, mean_fun, mean_diff_hist, n_hist, rejection = 100 * rejection)] |>
+  _[order(algo.id, mean_fun, mean_diff_hist, n_hist)]
+
+# T1E inflation for borrowing methods
+dt_t1e[algo.id %chin% c("2", "4.1", "4.2") & n_hist > 30 & mean_diff_hist > 0,
+       .(algo.id, mean_fun, mean_diff_hist, n_hist,
+         rejection = round(100 * rejection, 1))] |>
+  _[order(mean_diff_hist, n_hist, algo.id, mean_fun)]
+
+# T1E inflation for borrowing methods
+dt_t1e[algo.id %chin% c("2", "4.1", "4.2") & n_hist > 30 & mean_diff_hist > 0,
+       .(algo.id, mean_fun, mean_diff_hist, n_hist,
+         rejection = round(100 * rejection, 1))] |>
+  _[order(mean_diff_hist, n_hist, algo.id, mean_fun)]
+
+# T1E deflation for borrowing methods
+dt_t1e[algo.id %chin% c("2", "4.1", "4.2") & n_hist > 30 & mean_diff_hist < 0,
+       .(algo.id, mean_fun, mean_diff_hist, n_hist,
+         rejection = round(100 * rejection, 1))] |>
+  _[order(mean_diff_hist, n_hist, algo.id, mean_fun)]
+
+
+# Power ----
+
+# Power with longitudinal modelling (current data)
+dt_power[algo.id %chin% c("1", "3"),
+         round(100 * mean(rejection), 1),
+         by = .(algo.id, mean_fun)]
+
+# Power with borrowing methods (perfect exchangeability)
+dt_power[algo.id %chin% c("2", "4.1", "4.2") & n_hist > 30 & mean_diff_hist == 0,
+         .(algo.id, mean_fun, mean_diff_hist, n_hist,
+           rejection = round(100 * rejection, 1))] |>
+  _[order(mean_diff_hist, n_hist, algo.id, mean_fun)]
+
+dt_power[algo.id %chin% c("4.1", "4.2") & n_hist > 30 & mean_diff_hist == 0,
+         .(algo.id, mean_fun, mean_diff_hist, n_hist,
+           rejection = round(100 * rejection, 1))] |>
+  _[, range(rejection), by = n_hist]
+
+dt_power[algo.id %chin% c("4.1", "4.2") & n_hist == 120 & mean_diff_hist == 0,
+         .(algo.id, mean_fun, mean_diff_hist, n_hist,
+           rejection = round(100 * rejection, 1))]
+
+dt_power[algo.id %chin% c("2", "4.1", "4.2") & n_hist == 120 & mean_diff_hist == -2,
+         .(algo.id, mean_fun, mean_diff_hist, n_hist,
+           rejection = round(100 * rejection, 1))] |>
+  _[order(mean_fun, algo.id)]
 
 
 ## rMAP methods under positive historical drift ----
@@ -164,3 +219,5 @@ dt[, .(num_na = sum(is.na(est))), by = .(scenario.id, algo.id)] |>
   _[, .(mean_na = mean(num_na),
         max_na = max(num_na)),
     by = algo.id]
+
+

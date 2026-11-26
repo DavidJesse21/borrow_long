@@ -52,17 +52,16 @@ priors = make_default_priors(
   num_inner_knots = 2
 )
 
-li_robmix_weights = list(
-  c(0.5, 0.25, 0.25, 0.25),
-  c(0.5, 0.4, 0.25, 0.1)
-)
+li_ratios_between_within = c(1/4, 1/8)
+robmix_weights = c(0.8, 0.6, 0.4, 0.2)
 
 fixed_args = list(
   num_sims = 1000,
   constants = constants,
   priors = priors,
   num_inner_knots = 2,
-  li_robmix_weights = li_robmix_weights,
+  li_ratios_between_within = li_ratios_between_within,
+  robmix_weights = robmix_weights,
   num_cores = 4,
   stan_output_dir = stan_output_dir
 )

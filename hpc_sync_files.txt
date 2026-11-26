@@ -1,0 +1,24 @@
+# Protect simulation results
+P /simulation/sim_main/results/
+
+# Project setup
++ /renv.lock
++ /.Rprofile
+
+# R functions
++ /R/
++ /R/simfuns/
++ /R/simfuns/**
++ /R/models/
++ /R/models/**
+
+# Simulation study
++ /simulation/
++ /simulation/slurm.tmpl
++ /simulation/00-remote.R
++ /simulation/packages.rds
++ /simulation/sim_main/
++ /simulation/sim_main/*.R
+
+# Exclude everything else
+- *

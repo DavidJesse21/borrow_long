@@ -1,67 +1,77 @@
 box::use(
   R6[R6Class],
   chk = checkmate,
-  brew[brew],
   fs,
-  stats[model.matrix, as.formula, sd, na.omit],
+  stats[model.matrix, na.omit],
   data.table[...]
 )
 
 box::use(
   ./clda_splines[CldaSplineModel],
-  ./priors_rmap[li_mixfit_to_array]
+  ./templating[write_stan_file]
 )
 
 
-#' CldaSplineModel
-#' 
+#' CldaSplineRobmixModel
+#'
 #' @description
-#' A constrained longitudinal data analysis (cLDA) model based on natural cubic 
-#' splines for modelling the trajectories over time to compare two or more 
-#' treatment groups.
-#' As a simpler case, a linear model can also be estimated by specifying 
-#' `num_inner_knots = 0`.
-#' 
-#' 
+#' A constrained longitudinal data analysis (cLDA) model based on natural cubic
+#' splines, where the control group intercept and trajectory parameters are given
+#' a robust mixture prior (rMAP) based on a student-t parametric approximation.
+#' Treatment group effects receive separate user-specified priors.
+#' A linear model can be estimated by setting `num_inner_knots = 0`.
+#'
 #' @details
-#' 
+#'
 #' ## Prior specification
-#' 
-#' Priors must be specified for six (6) different classes of parameters, including:
-#' - `b_trt`: The regression coefficients for the treatment effects
+#'
+#' Control group priors are specified via `priors_robmix`, a `robmix_student_t`
+#' object as returned by `robustify_student_t()`. It must have one row per
+#' control-arm parameter: the intercept plus one per spline basis column
+#' (`ncol(self$spline) + 1` rows total, or `2` rows for a linear model).
+#'
+#' Additional priors must be specified for four (4) remaining parameter classes:
+#' - `b_trt`: Regression coefficients for the treatment effects
 #' - `sd_err`: The residual standard deviation
-#' - `sd_u`: The standarad deviations of the subject-specific effects
-#' - `L_u`: The Cholesky factor of the correlation matrix of the
-#'            subject-specific effects
-#' 
+#' - `sd_u`: Standard deviations of the subject-specific effects
+#' - `L_u`: Cholesky factor of the correlation matrix of the subject-specific effects
+#'
 #' @export
 CldaSplineRobmixModel = R6Class(
   "CldaSplineRobmixModel",
   inherit = CldaSplineModel,
   
   public = list(
+    #' @field priors_robmix (`robmix_student_t`)\cr
+    #'   Robust mixture prior object for the control arm parameters, as returned
+    #'   by `robustify_student_t()`. One row per control-arm parameter.
     priors_robmix = NULL,
     
     #' @description
-    #' Create a new CldaSplineModel object
-    #' 
-    #' @param data See documentation of `set_data()` method.
-    #' @param vars See documentation of `set_data()` method.
-    #' @param visit (`numeric()`)\cr
+    #' Create a new `CldaSplineRobmixModel` object.
+    #'
+    #' @param data (`data.frame`)\cr
+    #'   Trial data. Must contain columns named in `vars`.
+    #' @param vars (`list(4)`)\cr
+    #'   Named list with elements `outcome` (`character(1)`), `time` (`character(1)`),
+    #'   `trt` (`character(1)` or `NULL`), and `id` (`character(1)`).
+    #' @param visits (`numeric()`)\cr
     #'   Unique and sorted vector of scheduled visits.
-    #' @param priors See documentation of `set_priors()` method.
-    #' @param priors_robmix See documentationf of `set_priors_robmix()` method.
-    #' @param num_inner_knots (`numeric(1)`)\cr
-    #'   The number of inner knots for the splines.
+    #' @param priors (`list(4)`)\cr
+    #'   Named list of Stan prior strings (see `$set_priors()`).
+    #' @param priors_robmix (`robmix_student_t`)\cr
+    #'   Robust mixture prior for the control arm (see `$set_priors_robmix()`).
+    #' @param num_inner_knots (`integer(1)`)\cr
+    #'   Number of inner knots for the spline. Use `0` for a linear model.
     #' @param stan_tmpl_file (`character(1)`)\cr
-    #'   Path of the Stan template file.
-    #' @param stan_dir (`character(1)`)\cr
-    #'   Directory for storing Stan files (code file, model executable).
-    #'   By default (`NULL`) a temporary directory is created for this.
+    #'   Path to the Stan template file. Defaults to `stan/clda_robmix_tmpl.stan`.
+    #' @param stan_dir (`character(1)` or `NULL`)\cr
+    #'   Directory for generated/compiled Stan files. A temporary directory is
+    #'   used when `NULL`.
     #' @param compile (`logical(1)`)\cr
-    #'   Whether or not to directly compile the model.
-    #' @param ... (`any`)\cr
-    #'   Additional arguments passed to `cmdstanr::cmdstan_model()`.
+    #'   Whether to compile the Stan model immediately after writing it.
+    #' @param ... Additional arguments forwarded to `cmdstan_model()`.
+    #' @returns A new `CldaSplineRobmixModel` object (invisibly).
     initialize = function(data,
                           vars = list(outcome = "y", time = "time", trt = "trt", id = "usubjid"),
                           visits,
@@ -93,22 +103,27 @@ CldaSplineRobmixModel = R6Class(
       private$num_inner_knots = num_inner_knots
       self$set_data(data, vars)
       self$set_priors_robmix(priors_robmix)
-      self$set_priors(priors)
+      self$set_priors(priors, compile = compile, ...)
       
       return(invisible(self))
     },
     
-    
     #' @description
-    #' Set (new) priors for the model
-    #' 
-    #' @param priors (`list()`)\cr
-    #'   A named list of strings containing the following elements:
-    #'   - `b_trt`: prior for the vector of regression coefficients
-    #'   - `sd_err`: prior for the residual standard deviation
-    #'   - `sd_u`: prior for the standard deviations of the subject-specific effects
-    #'   - `L_u`: prior for the (Cholesky factor of the) correlation matrix of the
-    #'            subject-specific effects
+    #' Set or update the prior specifications and optionally rewrite/recompile
+    #' the Stan model.
+    #'
+    #' @param priors (`list(4)`)\cr
+    #'   Named list of Stan prior strings. Required elements: `b_trt`
+    #'   (`character(1)`), `sd_err` (`character(1)`), `sd_u` (`character(1)`),
+    #'   `L_u` (`character(1)`). Each value is a Stan distribution expression
+    #'   (RHS of the tilde), e.g. `"normal(0, 1)"`.
+    #' @param update (`logical(1)`)\cr
+    #'   If `TRUE` (default), regenerate the Stan file and call
+    #'   `$update_stan_model()`.
+    #' @param compile (`logical(1)`)\cr
+    #'   Whether to compile the Stan model after updating it.
+    #' @param ... Additional arguments forwarded to `cmdstan_model()`.
+    #' @returns The object itself (invisibly).
     set_priors = function(priors, update = TRUE, compile = FALSE, ...) {
       chk$assert_list(priors, types = "character", len = 4)
       chk$assert_set_equal(names(priors), c("b_trt", "sd_err", "sd_u", "L_u"))
@@ -124,156 +139,80 @@ CldaSplineRobmixModel = R6Class(
       }
     },
     
-    #' @description 
-    #' Set (new) robust mixture priors for the model
-    #' 
-    #' @param priors_robmix (`robmix`)\cr
-    #'   A robust mixture prior object either returned by `mixfit_multiple()`, 
-    #'   `robustify_multiple()`, or `robustify_student_t()`.
+    #' @description
+    #' Set or update the robust mixture prior for the control arm parameters.
+    #'
+    #' @param priors_robmix (`robmix_student_t`)\cr
+    #'   A `robmix_student_t` object as returned by `robustify_student_t()`.
+    #'   Must have one row per control-arm parameter: the intercept plus one per
+    #'   spline basis column (`ncol(self$spline) + 1` rows, or `2` for a linear model).
+    #' @returns The object itself (invisibly).
     set_priors_robmix = function(priors_robmix) {
-      if (is.null(private$robmix_type)) {
-        chk$assert_multi_class(priors_robmix, c("robmix_mixfit", "robmix_student_t"))
-        private$robmix_type = class(priors_robmix)[[1]]
-      } else {
-        chk$assert_class(priors_robmix, private$robmix_type)
-      }
-      if (inherits(priors_robmix, "robmix_mixfit")) {
-        chk$assert_true(length(priors_robmix) == ncol(self$spline) + 1)
-      }
-      if (inherits(priors_robmix, "robmix_student_t")) {
-        chk$assert_true(nrow(priors_robmix) == ncol(self$spline) + 1)
-      }
+      chk$assert_class(priors_robmix, "robmix_student_t")
+      n_ref = if (is.null(self$spline)) 1L else ncol(self$spline)
+      chk$assert_true(nrow(priors_robmix) == n_ref + 1L)
       
       self$priors_robmix = priors_robmix
       return(invisible(self))
     },
     
     #' @description
-    #' Prepare the data list required for the Stan program
+    #' Assemble the list of data objects required by the Stan model.
+    #' @returns (`list()`)\cr
+    #'   Named list suitable for passing to `$mcmc_sample()`.
     make_standata = function() {
-      # Remove NA rows for Stan
       dt = na.omit(self$data)
       
-      # Design matrices for population and subject-specific effects
       X = model.matrix(self$formula, data = dt)
       Z = model.matrix(self$re_formula, data = dt)
       
-      # Prepare Stan data
       standata = list(
         N = nrow(dt),
         M = uniqueN(dt[[self$vars$id]]),
         Y = dt[[self$vars$outcome]],
         X = X,
+        Z = Z,
         K = ncol(X),
         Kc = ncol(X) - 1,
         K_grp = if (is.null(self$vars$trt)) 0 else (ncol(X) - 1) / 2,
         Q = ncol(Z),
         J = as.integer(factor(dt[[self$vars$id]])),
-        NC = ncol(Z) * (ncol(Z) - 1) / 2
+        NC = ncol(Z) * (ncol(Z) - 1) / 2,
+        # Drop the `variable` character column; remaining 6 columns are the
+        # student-t rMAP parameters: w_inf, mu, sigma_inf, nu_inf, sigma_rob, nu_rob
+        X_robmix = as.matrix(self$priors_robmix[, -1])
       )
-      
-      # Data for subject-specific effects needs to be provided as separate vectors
-      standata_re = lapply(1:ncol(Z), \(j) Z[, j])
-      names(standata_re) = paste0("Z_", 1:ncol(Z))
-      
-      # "Data"/Parameters for robust mixture priors
-      if (private$robmix_type == "robmix_mixfit") {
-        standata_robmix = list(
-          K_robmix = ncol(self$priors_robmix[[1]]),
-          X_robmix = li_mixfit_to_array(self$priors_robmix, stan = TRUE),
-          student_robmix = as.integer(attr(self$priors_robmix, "rob_student"))
-        )
-      } else if (private$robmix_type == "robmix_student_t") {
-        standata_robmix = list(
-          X_robmix = as.matrix(self$priors_robmix[, -1])
-        )
-      }
-      
-      # Put everything together
-      standata = c(standata, standata_re, standata_robmix)
       
       return(standata)
     }
   ),
   
   private = list(
-    # Determines which kind of robmix prior will/can be used
-    # (either mixture or student-t approximation).
-    robmix_type = NULL,
-    
-    # Write the Stan file for the specified model
     write_stan_file = function() {
-      Z = model.matrix(self$re_formula, data = self$data)
-      Q = ncol(Z)
-      
-      # functions block
-      funs_loglik_uz_args = sprintf("vector u_%d, vector z_%d", 1:Q, 1:Q) |>
-        paste0(collapse = ",\n                   ")
-      
-      funs_loglik_uz_calc = sprintf("u_%d[j[i]] * z_%d[i]", 1:Q, 1:Q) |>
-        paste0(collapse = " + ")
-      
-      # data block
-      data_Z_vectors = sprintf("vector[N] Z_%d;", 1:Q) |>
-        paste0(collapse = "\n  ")
-      
-      if (private$robmix_type == "robmix_mixfit") {
-        data_robmix = c(
-          "int<lower=1> K_robmix;",
-          "array[K_grp + 1] matrix[K_robmix, 3] X_robmix;",
-          "int student_robmix;"
-        ) |>
-          paste0(collapse = "\n  ")
-      } else if (private$robmix_type == "robmix_student_t") {
-        data_robmix = "matrix[K_grp + 1, 6] X_robmix;"
-      }
-      
-      # transformed parameters block
-      trafoparams_u_init = sprintf("vector[M] u_%d;", 1:Q) |>
-        paste0(collapse = "\n  ")
-      
-      trafoparams_u_get = sprintf("u_%d = u[, %d];", 1:Q, 1:Q) |>
-        paste0(collapse = "\n  ")
-      
-      # model block (priors)
-      if (private$robmix_type == "robmix_mixfit") {
-        robmix_names = names(self$priors_robmix)
-        robmix_i = seq_along(robmix_names)
-        model_prior_robmix = sprintf(
-          "%s ~ robmix1(X_robmix[%d, , 1], X_robmix[%d, , 2], X_robmix[%d, , 3], student_robmix);",
-          robmix_names, robmix_i, robmix_i, robmix_i
-        ) |>
-          paste0(collapse = "\n  ")
-      } else if (private$robmix_type == "robmix_student_t") {
-        robmix_names = self$priors_robmix$variable
-        robmix_i = 1:nrow(self$priors_robmix)
-        robmix_str_args = c(
+      # Build prior statement block for control arm parameters
+      # (b_intercept and reference group spline coefficients)
+      robmix_names = self$priors_robmix$variable
+      robmix_i = seq_along(robmix_names)
+      prior_robmix = do.call(
+        sprintf,
+        c(
           list(
-            "%s ~ robmix2(X_robmix[%s, 1], X_robmix[%s, 2], X_robmix[%s, 3], X_robmix[%s, 4], X_robmix[%s, 5], X_robmix[%s, 6]);",
+            "%s ~ robmix(X_robmix[%s, 1], X_robmix[%s, 2], X_robmix[%s, 3], X_robmix[%s, 4], X_robmix[%s, 5], X_robmix[%s, 6]);",
             robmix_names
           ),
           rep(list(robmix_i), 6)
         )
-        model_prior_robmix = do.call(sprintf, robmix_str_args) |>
-          paste0(collapse = "\n  ")
-      }
+      ) |>
+        paste(collapse = "\n  ")
       
-      model_prior_b_trt = sprintf(
-        "b[%s:Kc] ~ %s;",
-        nrow(self$priors_robmix), self$priors$b_trt
+      subs = list(
+        prior_robmix = prior_robmix,
+        prior_b_trt  = self$priors$b_trt,
+        prior_sd_err = self$priors$sd_err,
+        prior_sd_u   = self$priors$sd_u,
+        prior_L_u    = self$priors$L_u
       )
-      
-      model_prior_sigma = self$priors$sd_err
-      model_prior_sd_u = self$priors$sd_u
-      model_prior_L_u = self$priors$L_u
-      
-      # model block (likelihood)
-      model_loglik_uZ_args = sprintf("u_%d, Z_%d", 1:Q, 1:Q) |>
-        paste0(collapse = ",\n    ")
-      
-      # Write Stan file
-      brew(self$stan_tmpl_file, self$stan_file)
-      
+      write_stan_file(self$stan_tmpl_file, self$stan_file, subs)
       return(self$stan_file)
     }
   )

@@ -25,10 +25,14 @@ scenarios = make_scenarios(
 )
 scenarios[, mean_fun := factor(mean_fun, levels = c("lin", "quad", "linlog"))]
 
-dt = readRDS(fs$path("simulation", "sim_main", "results", "simres_main_2026-08-07", ext = "rds"))
+dt = readRDS(fs$path("simulation", "sim_main", "results", "simres_main_2026-11-23", ext = "rds"))
 
+# Quickly check for any missing values
+dt[is.na(est), .N, by = .(algo.id, scenario.id)]
+
+# Global default theme
 theme_set(
-  theme_bw() +
+  theme_bw(base_size = 13) +
     theme(
       legend.position = "top",
       axis.title.x = element_text(margin = margin(t = 8, unit = "pt")),
@@ -51,22 +55,25 @@ dt_t1e = dt[scenario.id %in% scenarios[ate_final == 0, scenario.id],
 
 # For plotting, add "out of bounds" labels
 dt_t1e[, oob_label := fifelse(
-  rejection > 0.1,
+  rejection > 0.12,
   sprintf("%.1f%%", 100* rejection),
   NA_character_
 )]
 
+# Prepare data for main plot
+dt_t1e_p_main = dt_t1e[n_hist != 30]
+dt_t1e_p_main[!is.na(oob_label), `:=`(rejection = NA_real_, rejection_se = NA_real_)]
+
 # Plot
-p_t1e_main = ggplot(dt_t1e[n_hist != 30], aes(x = mean_diff_hist, color = algo.id)) +
+p_t1e_main = ggplot(dt_t1e_p_main, aes(x = mean_diff_hist, color = algo.id)) +
   # Main plot elements
   geom_pointrange(
     aes(y = rejection, ymin = rejection - 1.96 * rejection_se, ymax = rejection + 1.96 * rejection_se),
-    data = dt_t1e[n_hist != 30 & is.na(oob_label)],
-    position = position_dodge(width = 0.6),
-    size = 0.5, linewidth = 0.8
+    position = position_dodge(width = 0.6, preserve = "single"),
+    size = 0.4, linewidth = 0.8
   ) +
   geom_text(
-    aes(y = 0.1125, label = oob_label),
+    aes(y = 0.12, label = oob_label),
     vjust = 1.5, hjust = 0.8, show.legend = FALSE, size = 3.8
   ) +
   facet_grid(
@@ -92,15 +99,16 @@ p_t1e_main = ggplot(dt_t1e[n_hist != 30], aes(x = mean_diff_hist, color = algo.i
   ) +
   scale_y_continuous(
     name = "Type 1 error (in %)",
-    limits = c(0, 0.1125),
+    #limits = c(0, 0.12),
     breaks = seq(0, 0.125, by = 0.025),
     labels = label_percent(suffix = NULL)
   ) +
+  coord_cartesian(ylim = c(0, 0.12)) + 
   scale_color_discrete(
     name = NULL,
     palette = pal_oi(c(1:3, 5:6)),
     labels = c("MMRM (current)", "MMRM (pooled)", "Splines (current)",
-               "Splines rMAP (1)", "Splines rMAP (2)")
+               "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   )
 
 # Print plot
@@ -126,22 +134,26 @@ dt_power = dt[scenario.id %in% scenarios[ate_final == -4, scenario.id],
 
 # For plotting, add "out of bounds" labels
 dt_power[, oob_label := fifelse(
-  between(rejection, 0.365, 0.88),
+  between(rejection, 0.35, 0.9),
   NA_character_,
   sprintf("%.1f%%", 100 * rejection)
 )]
 
+# Prepare data for main plot
+dt_power_p_main = dt_power[n_hist != 30]
+dt_power_p_main[, rejection2 := rejection]
+dt_power_p_main[!is.na(oob_label), `:=`(rejection = NA_real_, rejection_se = NA_real_)]
+
 # Plot
-p_power_main = ggplot(dt_power[n_hist != 30], aes(x = mean_diff_hist, color = algo.id)) +
+p_power_main = ggplot(dt_power_p_main, aes(x = mean_diff_hist, color = algo.id)) +
   # Main plot elements
   geom_pointrange(
     aes(y = rejection, ymin = rejection - 1.96 * rejection_se, ymax = rejection + 1.96 * rejection_se),
-    data = dt_power[n_hist != 30 & is.na(oob_label)],
-    position = position_dodge(width = 0.6),
-    size = 0.5, linewidth = 0.8
+    position = position_dodge(width = 0.6, preserve = "single"),
+    size = 0.4, linewidth = 0.8
   ) +
   geom_text(
-    aes(y = fifelse(rejection > 0.5, 0.9, 0.4), label = oob_label),
+    aes(y = fifelse(rejection2 > 0.5, 0.9, 0.4), label = oob_label),
     vjust = 1.5, hjust = 0.8, show.legend = FALSE, size = 3.8
   ) +
   facet_grid(
@@ -168,14 +180,15 @@ p_power_main = ggplot(dt_power[n_hist != 30], aes(x = mean_diff_hist, color = al
   scale_y_continuous(
     name = "Power (in %)",
     breaks = seq(0.4, 0.9, by = 0.1),
-    limits = c(0.35, 0.9),
+    #limits = c(0.35, 0.9),
     labels = label_percent(suffix = NULL)
   ) +
+  coord_cartesian(ylim = c(0.35, 0.9)) + 
   scale_color_discrete(
     name = NULL,
     palette = pal_oi(c(1:3, 5:6)),
     labels = c("MMRM (current)", "MMRM (pooled)", "Splines (current)",
-               "Splines rMAP (1)", "Splines rMAP (2)")
+               "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   )
 
 # Print plot
@@ -191,17 +204,24 @@ ggsave(
 
 ## Type 1 error extended ----
 
+# Prepare data for main plot
+dt_t1e_p_main = dt_t1e[n_hist != 30]
+dt_t1e_p_main[!is.na(oob_label), `:=`(rejection = NA_real_, rejection_se = NA_real_)]
+
+# Prepare data for extended plot
+dt_t1e_p_nhist = dt_t1e[algo.id %chin% c("2", "4.1", "4.2")]
+dt_t1e_p_nhist[!is.na(oob_label), `:=`(rejection = NA_real_, rejection_se = NA_real_)]
+
 # Focus here is on how n_hist affects borrowing methods
-p_t1e_nhist = ggplot(dt_t1e[algo.id %chin% c("2", "4.1", "4.2")], aes(x = mean_diff_hist, color = algo.id)) +
+p_t1e_nhist = ggplot(dt_t1e_p_nhist, aes(x = mean_diff_hist, color = algo.id)) +
   # Main plot elements
   geom_pointrange(
     aes(y = rejection, ymin = rejection - 1.96 * rejection_se, ymax = rejection + 1.96 * rejection_se),
-    data = dt_t1e[algo.id %chin% c("2", "4.1", "4.2") & is.na(oob_label)],
-    position = position_dodge(width = 0.5),
+    position = position_dodge(width = 0.5, preserve = "single"),
     size = 0.5, linewidth = 0.8
   ) +
   geom_text(
-    aes(y = 0.1125, label = oob_label),
+    aes(y = 0.12, label = oob_label),
     vjust = 1.5, hjust = 1.2, show.legend = FALSE, size = 3.8
   ) +
   facet_grid(
@@ -227,14 +247,15 @@ p_t1e_nhist = ggplot(dt_t1e[algo.id %chin% c("2", "4.1", "4.2")], aes(x = mean_d
   ) +
   scale_y_continuous(
     name = "Type 1 error (in %)",
-    limits = c(0, 0.1125),
+    #limits = c(0, 0.12),
     breaks = seq(0, 0.125, by = 0.025),
     labels = label_percent(suffix = NULL)
   ) +
+  coord_cartesian(ylim = c(0, 0.12)) + 
   scale_color_discrete(
     name = NULL,
     palette = pal_oi(c(2, 5, 6)),
-    labels = c("MMRM (pooled)", "Splines rMAP (1)", "Splines rMAP (2)")
+    labels = c("MMRM (pooled)", "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   )
 
 # Print plot
@@ -250,17 +271,21 @@ ggsave(
 
 ## Power extended ----
 
+# Prepare data for extended plot
+dt_power_p_nhist = dt_power[algo.id %chin% c("2", "4.1", "4.2")]
+dt_power_p_nhist[, rejection2 := rejection]
+dt_power_p_nhist[!is.na(oob_label), `:=`(rejection = NA_real_, rejection_se = NA_real_)]
+
 # Focus here is on how n_hist affects borrowing methods
-p_power_nhist = ggplot(dt_power[algo.id %chin% c("2", "4.1", "4.2")], aes(x = mean_diff_hist, color = algo.id)) +
+p_power_nhist = ggplot(dt_power_p_nhist, aes(x = mean_diff_hist, color = algo.id)) +
   # Main plot elements
   geom_pointrange(
     aes(y = rejection, ymin = rejection - 1.96 * rejection_se, ymax = rejection + 1.96 * rejection_se),
-    data = dt_power[algo.id %chin% c("2", "4.1", "4.2") & is.na(oob_label)],
-    position = position_dodge(width = 0.5),
+    position = position_dodge(width = 0.5, preserve = "single"),
     size = 0.5, linewidth = 0.8
   ) +
   geom_text(
-    aes(y = fifelse(rejection > 0.5, 0.9, 0.4), label = oob_label),
+    aes(y = fifelse(rejection2 > 0.5, 0.9, 0.4), label = oob_label),
     vjust = 1.5, hjust = 0.9, show.legend = FALSE, size = 3.8
   ) +
   facet_grid(
@@ -287,13 +312,14 @@ p_power_nhist = ggplot(dt_power[algo.id %chin% c("2", "4.1", "4.2")], aes(x = me
   scale_y_continuous(
     name = "Power (in %)",
     breaks = seq(0.4, 0.9, by = 0.1),
-    limits = c(0.35, 0.9),
+    #limits = c(0.35, 0.9),
     labels = label_percent(suffix = NULL)
   ) +
+  coord_cartesian(ylim = c(0.35, 0.9)) + 
   scale_color_discrete(
     name = NULL,
     palette = pal_oi(c(2, 5, 6)),
-    labels = c("MMRM (pooled)", "Splines rMAP (1)", "Splines rMAP (2)")
+    labels = c("MMRM (pooled)", "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   )
 
 # Print plot
@@ -348,14 +374,14 @@ p_bias = ggplot(dt_bias, aes(x = mean_diff_hist, color = algo.id)) +
   ) +
   scale_y_continuous(
     name = "Bias",
-    limits = c(-1.5, 1.5),
-    breaks = seq(-1.5, 1.5, by = 0.5)
+    limits = c(-2.5, 2.5),
+    breaks = seq(-2, 2, by = 1)
   ) +
   scale_color_discrete(
     name = NULL,
     palette = pal_oi(c(1:3, 5:6)),
     labels = c("MMRM (current)", "MMRM (pooled)", "Splines (current)",
-               "Splines rMAP (1)", "Splines rMAP (2)")
+               "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   ) +
   guides(color = guide_legend(override.aes = list(alpha = 1)))
 
@@ -397,12 +423,12 @@ p_mse = ggplot(dt_mse, aes(x = mean_diff_hist, color = algo.id)) +
     name = "Mean difference at final visit",
     breaks = seq(-3, 3, by = 1)
   ) +
-  scale_y_continuous(name = "Mean squared error", limits = c(1.25, 4.25)) +
+  scale_y_continuous(name = "Mean squared error") +
   scale_color_discrete(
     name = NULL,
     palette = pal_oi(c(1:3, 5:6)),
     labels = c("MMRM (current)", "MMRM (pooled)", "Splines (current)",
-               "Splines rMAP (1)", "Splines rMAP (2)")
+               "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   ) +
   guides(color = guide_legend(override.aes = list(alpha = 1)))
 
@@ -430,7 +456,7 @@ dt_ci[, ate_final := factor(ate_final, levels = c("0", "-4"))]
 
 # For plotting, add "out of bounds" labels
 dt_ci[, oob_label := fifelse(
-  ci_coverage < 0.87,
+  ci_coverage < 0.84,
   sprintf("%.1f%%", 100 * ci_coverage),
   NA_character_
 )]
@@ -441,7 +467,7 @@ dt_ci[, oob_label := fifelse(
 # For organizing overlapping "out of bounds" labels
 dt_ci[, oob_pos := NA_real_]
 dt_ci[!is.na(oob_label),
-      oob_pos := mapvalues(frank(ci_coverage),from = 1:3, to = c(0.85, 0.8625, 0.875)),
+      oob_pos := mapvalues(frank(ci_coverage), from = 1:3, to = c(0.825, 0.8375, 0.85)),
       by = .(algo.id, ate_final,  mean_diff_hist, mean_fun)]
 
 # Plot for CI coverage
@@ -449,7 +475,7 @@ p_ci_coverage = ggplot(dt_ci, aes(x = mean_diff_hist, color = algo.id)) +
   # Main plot elements
   geom_point(
     aes(y = ci_coverage),
-    data = dt_ci[ci_coverage >= 0.87],
+    data = dt_ci[ci_coverage >= 0.84],
     position = position_jitterdodge(jitter.width = 0.25),
     alpha = 0.9, size = 3.5
   ) +
@@ -480,14 +506,14 @@ p_ci_coverage = ggplot(dt_ci, aes(x = mean_diff_hist, color = algo.id)) +
   ) +
   scale_y_continuous(
     name = "CI coverage (in %)",
-    limits = c(0.85, 1),
+    limits = c(0.825, 0.975),
     labels = label_percent(suffix = NULL)
   ) +
   scale_color_discrete(
     name = NULL,
     palette = pal_oi(c(1:3, 5:6)),
     labels = c("MMRM (current)", "MMRM (pooled)", "Splines (current)",
-               "Splines rMAP (1)", "Splines rMAP (2)")
+               "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   ) +
   guides(color = guide_legend(override.aes = list(alpha = 1)))
 
@@ -512,7 +538,7 @@ p_ci_width = ggplot(dt_ci[mean_diff_hist == 0], aes(x = factor(n_hist), y = ci_m
       ymin = ci_mean_width - 1.96 * se_ci_mean_width,
       ymax = ci_mean_width + 1.96 * se_ci_mean_width
     ),
-    position = position_dodge(width = 0.5),
+    position = position_dodge(width = 0.5, preserve = "single"),
     size = 0.7, linewidth = 0.8
   ) +
   facet_grid(
@@ -537,7 +563,7 @@ p_ci_width = ggplot(dt_ci[mean_diff_hist == 0], aes(x = factor(n_hist), y = ci_m
     name = NULL,
     palette = pal_oi(c(1:3, 5:6)),
     labels = c("MMRM (current)", "MMRM (pooled)", "Splines (current)",
-               "Splines rMAP (1)", "Splines rMAP (2)")
+               "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)")
   ) +
   guides(color = guide_legend(override.aes = list(alpha = 1)))
 
@@ -549,4 +575,43 @@ ggsave(
   fs$path("simulation", "sim_main", "results", "plot_ci_width", ext = "pdf"),
   plot = p_ci_width,
   width = 10, height = 8
+)
+
+
+# R-hat ----
+
+dt_rhat = dt[!(algo.id %chin% c("1", "2")) & !is.na(rhat)] |>
+  merge(scenarios[, .(scenario.id, ate_final)])
+dt_rhat = dt_rhat[, .(m = mean(rhat),
+                      q025 = quantile(rhat, probs = 0.025),
+                      q975 = quantile(rhat, probs = 0.975)),
+                  by = .(scenario.id, ate_final, algo.id)]
+dt_rhat[, ate_final := factor(ate_final, levels = c("0", "-4"))]
+
+p_rhat = ggplot(dt_rhat, aes(y = algo.id, color = algo.id)) +
+  geom_pointrange(
+    aes(x = m, xmin = q025, xmax = q975),
+    position = position_jitter(height = 0.3),
+    alpha = 0.3
+  ) +
+  scale_color_discrete(
+    name = NULL,
+    palette = pal_oi(c(3, 5, 6))
+  ) +
+  scale_x_continuous(
+    name = "R-hat convergence diagnostic"
+  ) +
+  scale_y_discrete(
+    name = NULL,
+    limits = rev(c("3", "4.1", "4.2")),
+    labels = rev(c("Splines (current)", "Splines rMAP (q = 1/4)", "Splines rMAP (q = 1/8)"))
+  ) +
+  theme(legend.position = "none")
+
+print(p_rhat)
+
+ggsave(
+  fs$path("simulation", "sim_main", "results", "plot_rhat", ext = "pdf"),
+  plot = p_rhat,
+  width = 10, height = 6
 )

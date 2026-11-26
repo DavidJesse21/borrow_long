@@ -33,8 +33,11 @@ box::use(
 #'   Priors for `CldaSplineModel` and `CldaSplineRobmixModel`.
 #' @param num_inner_knots (`numeric(1)`)\cr
 #'   Number of inner knots for `CldaSplineModel` and `CldaSplineRobmixModel`.
-#' @param li_robmix_weights (`list()`)\cr
-#'   List of weight schemes used for robust mixture prior.
+#' @param li_ratios_between_within (`numeric()`)\cr
+#'   Vector of between-to-within SD ratios used to derive the heterogeneity priors.
+#'   One ratio per heterogeneity variant.
+#' @param robmix_weights (`numeric()`)\cr
+#'   Fixed weight vector for the informative component of the robust mixture prior.
 #' @param num_cores (`numeric(1)`)\cr
 #'   Number of cores. These will be used to parallelize only the MCMC sampling by Stan 
 #'   but no other aspects of the simulations.
@@ -60,7 +63,8 @@ run_sim = function(scenario,
                    constants,
                    priors = NULL,
                    num_inner_knots = 2,
-                   li_robmix_weights = NULL,
+                   li_ratios_between_within = NULL,
+                   robmix_weights = NULL,
                    num_cores = 4,
                    stan_output_dir = NULL,
                    algo_ids = NULL,
@@ -82,7 +86,8 @@ run_sim = function(scenario,
   chk$assert_count(num_cores, positive = TRUE)
   chk$assert_list(constants, names = "unique")
   chk$assert_list(priors, names = "unique")
-  chk$assert_list(li_robmix_weights)
+  chk$assert_numeric(li_ratios_between_within, lower = 0)
+  chk$assert_numeric(robmix_weights, lower = 0, upper = 1)
   chk$assert_subset(algo_ids, 1:4)
   chk$assert_subset(rep_ids, seq_len(num_sims))
   chk$assert_flag(verbose)
@@ -96,7 +101,7 @@ run_sim = function(scenario,
   if (is.null(algo_ids)) {
     algo_ids = 1:4
   }
-  algo_ids2 = format_algo_ids(algo_ids, length(li_robmix_weights))
+  algo_ids2 = format_algo_ids(algo_ids, length(li_ratios_between_within))
   
   # Start logging
   lg$info(paste0(
@@ -217,7 +222,8 @@ run_sim = function(scenario,
         constants = constants,
         clda_mod = clda_mod,
         clda_robmix_mod = clda_robmix_mod,
-        li_robmix_weights = li_robmix_weights,
+        li_ratios_between_within = li_ratios_between_within,
+        robmix_weights = robmix_weights,
         stan_output_dir = stan_output_subdir,
         algo_ids = algo_ids,
         verbose = verbose

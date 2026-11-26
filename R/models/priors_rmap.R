@@ -163,7 +163,7 @@ fit_map_student_t = function(draws_map) {
     fit = fitdistr(
       x, "t",
       start = list(m = mean(x), s = sd(x), df = 7),
-      lower = c(-Inf, 0.001, 2)
+      lower = c(-Inf, 0.001, 1)
     )
     dt_fit = as.list(fit$estimate)
     setDT(dt_fit)
@@ -230,36 +230,4 @@ robustify_student_t = function(x, w_inf, sigma_rob, nu_rob) {
   }
   
   return(dt_rmap[])
-}
-
-
-#' Convert a `mixfit_list` to an array
-#' 
-#' @note
-#' This function is actually used for mixture priors created with the `RBesT` package.
-#' It is placed here only for dependency reasons.
-#' 
-#' @param x (`list()`)\cr
-#'   A list of (prior) mixture distributions.
-#' @param stan (`logical(1)`)\cr
-#'   Whether to rearrange the dimensions such that it is compatible with 
-#'   arrays in Stan.
-#'   
-#' @returns (`array()`)\cr
-#'   A 3-dimensional array (number of parameters x number of components x 3).
-#'   
-#' @export
-li_mixfit_to_array = function(x, stan = TRUE) {
-  chk$assert_class(x, "robmix_mixfit")
-  chk$assert_flag(stan)
-  lens = vapply(x, length, integer(1))
-  len_check = length(unique(lens))
-  chk$assert_true(len_check == 1L)
-  
-  x = simplify2array(x)
-  if (stan) {
-    x = aperm(x, c(3, 2, 1))
-  }
-  
-  return(x)
 }

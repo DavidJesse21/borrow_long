@@ -13,12 +13,6 @@ The code is the responsibility of the authors and not necessarily endorsed by th
 The code is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement.
 
 
-## Tech Stack
-
-- **R** (>= 4.5.0)
-- **CmdStan** 2.37.0 (via the `cmdstanr` R package)
-- **renv** for package management — run `renv::restore()` to install all R package dependencies at the recorded versions
-
 ## Repository Structure
 
 ```
@@ -28,6 +22,7 @@ R/
   misc/         # Miscellaneous functions
 simulation/     # Files/scripts for running simulations on HPC cluster
 reports/        # Scripts producing (some of the) figures and tables for the paper
+playground/     # Exploratory and development code
 ```
 
 

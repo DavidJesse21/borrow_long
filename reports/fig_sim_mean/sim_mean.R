@@ -81,10 +81,10 @@ ggplot(dt_funs, aes(x = time, y = y, group = factor(mean_diff))) +
     limits = c(17, 30)
   ) +
   scale_x_continuous(
-    name = "Week",
+    name = "Time (weeks)",
     breaks = seq(0, 48, by = 8)
   ) +
-  theme_bw(base_size = 13) +
+  theme_bw(base_size = 14) +
   theme(
     # Padding of axis titles
     axis.title.x = element_text(margin = margin(t = 8, unit = "pt")),

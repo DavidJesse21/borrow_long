@@ -18,7 +18,7 @@
 #'   Either what the specified `code` returns or the specified `err_val` object.
 #'   
 #' @export
-trycatch_log = function(code, err_val = NA_real_) {
+try_catch_log = function(code, err_val = NA_real_) {
   warn = NULL
   err = NULL
   
@@ -51,6 +51,40 @@ cat_warning = function(warn) {
   .message = warn$message
   txt = sprintf("Warning in %s: %s\n", .call, .message)
   cat(txt)
+}
+
+
+#' Rerun Stan sampling in case of "corrupt" CSV files
+#' 
+#' @description
+#' Sometimes when running multiple simulation scenarios including Stan MCMC sampling
+#' in parallel on the HPC system it happens that the error "Supplied CSV file is corrupt!"
+#' is thrown and we end up with no results for this simulation scenario.
+#' This error is not a mathematical/computational one but is related to file/data management.
+#' Therefore, we aim to obtain a result and not end up with missing values.
+#' This function aims to protect/rescue from this situation.
+#' 
+#' @param f (`function`)\cr
+#'   Stan sampling function.
+#' @param max_attempts (`integer(1)`)\cr
+#'   Maximum number of attempts to run sampling algorithm.
+#'
+#' @returns (`Any`)\cr
+#'   Most likely a `CmdStanMCMC` object.
+#'
+#' @export
+retry_corrupt_csv = function(f, max_attempts = 3L) {
+  for (i in seq_len(max_attempts)) {
+    res = tryCatch(f(), error = \(e) e)
+    if (!inherits(res, "error")) {
+      return(res)
+    }
+    if (!grepl("Supplied CSV file is corrupt", conditionMessage(res), fixed = TRUE)) {
+      stop(res)
+    }
+    if (i == max_attempts) stop(res)
+    message(sprintf("Stan CSV corrupt on attempt %d/%d, retrying...", i, max_attempts))
+  }
 }
 
 

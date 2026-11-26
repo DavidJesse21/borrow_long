@@ -2,7 +2,6 @@ box::use(
   splines2[nsk],
   R6[R6Class],
   chk = checkmate,
-  brew[brew],
   fs,
   stats[model.matrix, as.formula, na.omit],
   data.table[uniqueN],
@@ -10,75 +9,110 @@ box::use(
 )
 
 box::use(
-  ./helpers[make_knot_locations]
+  ./helpers[make_knot_locations],
+  ./templating[write_stan_file]
 )
 
 
 #' CldaSplineModel
-#' 
+#'
 #' @description
-#' A constrained longitudinal data analysis (cLDA) model based on natural cubic 
-#' splines for modelling the trajectories over time to compare two or more 
-#' treatment groups.
-#' As a simpler case, a linear model can also be estimated by specifying 
-#' `num_inner_knots = 0`.
-#' 
+#' A constrained longitudinal data analysis (cLDA) model based on natural cubic
+#' splines for modelling trajectories over time to compare two or more treatment
+#' groups. A linear model can be estimated by setting `num_inner_knots = 0`.
+#'
 #' @details
-#' 
+#'
 #' ## Prior specification
-#' 
-#' Priors must be specified for six (6) different classes of parameters, including:
-#' - `b_intercept`: The (common) intercept/mean value at baseline
-#' - `b_ref`: The regression coefficients for the reference/control group
-#' - `b_trt`: The regression coefficients for the treatment effects
+#'
+#' Priors must be specified for six (6) parameter classes:
+#' - `b_intercept`: The common intercept/mean value at baseline
+#' - `b_ref`: Regression coefficients for the reference/control group
+#' - `b_trt`: Regression coefficients for the treatment effects
 #' - `sd_err`: The residual standard deviation
-#' - `sd_u`: The standarad deviations of the subject-specific effects
-#' - `L_u`: The Cholesky factor of the correlation matrix of the
-#'            subject-specific effects
-#' 
+#' - `sd_u`: Standard deviations of the subject-specific effects
+#' - `L_u`: Cholesky factor of the correlation matrix of the subject-specific effects
+#'
 #' ## Scheduled visits
-#' 
-#' When initializing the model object, a vector of scheduled visits needs to be provided.
-#' This is only relevant for defining the spline basis and, in fact, only the first 
-#' (usually 0) and last visits need to be supplied.
-#' Statistical inference is not restricted to the specified visits then.
-#' 
+#'
+#' A vector of scheduled visits must be provided at initialization to define the
+#' spline basis. Only the first (typically 0) and last visits are strictly
+#' required. Statistical inference is not restricted to those time points.
+#'
 #' @export
 CldaSplineModel = R6Class(
   "CldaSplineModel",
-
+  
   public = list(
+    #' @field data (`data.frame`)\cr
+    #'   Trial data passed to the model.
     data = NULL,
+    
+    #' @field vars (`list(4)`)\cr
+    #'   Named list with elements `outcome`, `time`, `trt`, and `id` identifying
+    #'   the corresponding column names in `data`.
     vars = NULL,
+    
+    #' @field visits (`numeric()`)\cr
+    #'   Unique, sorted vector of scheduled visits used to define the spline basis.
     visits = NULL,
+    
+    #' @field priors (`list(6)`)\cr
+    #'   Named list of prior specification strings for the Stan model.
+    #'   Elements: `b_intercept`, `b_ref`, `b_trt`, `sd_err`, `sd_u`, `L_u`.
     priors = NULL,
+    
+    #' @field formula (`formula`)\cr
+    #'   Population-level model formula (set by `set_data()`).
     formula = NULL,
+    
+    #' @field re_formula (`formula`)\cr
+    #'   Subject-level (random-effects) model formula (set by `set_data()`).
     re_formula = NULL,
+    
+    #' @field spline (`matrix` or `NULL`)\cr
+    #'   Spline basis matrix evaluated at `visits`. `NULL` when `num_inner_knots = 0`.
     spline = NULL,
+    
+    #' @field stan_dir (`character(1)`)\cr
+    #'   Directory where the generated Stan file and compiled executable are stored.
     stan_dir = NULL,
+    
+    #' @field stan_tmpl_file (`character(1)`)\cr
+    #'   Path to the Stan template file.
     stan_tmpl_file = NULL,
+    
+    #' @field stan_file (`character(1)`)\cr
+    #'   Path to the generated (prior-filled) Stan file.
     stan_file = NULL,
+    
+    #' @field stan_model (`CmdStanModel`)\cr
+    #'   The \pkg{cmdstanr} model object. `NULL` until `update_stan_model()` has been called.
     stan_model = NULL,
-
+    
     #' @description
-    #' Create a new CldaSplineModel object
-    #' 
-    #' @param data See documentation of `set_data()` method.
-    #' @param vars See documentation of `set_data()` method.
-    #' @param visit (`numeric()`)\cr
+    #' Create a new `CldaSplineModel` object.
+    #'
+    #' @param data (`data.frame`)\cr
+    #'   Trial data. Must contain columns named in `vars`.
+    #' @param vars (`list(4)`)\cr
+    #'   Named list with elements `outcome` (`character(1)`), `time` (`character(1)`),
+    #'   `trt` (`character(1)` or `NULL`), and `id` (`character(1)`).
+    #' @param visits (`numeric()`)\cr
     #'   Unique and sorted vector of scheduled visits.
-    #' @param priors See documentation of `set_priors()` method.
-    #' @param num_inner_knots (`numeric(1)`)\cr
-    #'   The number of inner knots for the splines.
+    #' @param priors (`list(6)`)\cr
+    #'   Named list of Stan prior strings (see `$set_priors()`).
+    #' @param num_inner_knots (`integer(1)`)\cr
+    #'   Number of inner knots for the spline. Use `0` for a linear model.
     #' @param stan_tmpl_file (`character(1)`)\cr
-    #'   Path of the Stan template file.
-    #' @param stan_dir (`character(1)`)\cr
-    #'   Directory for storing Stan files (code file, model executable).
-    #'   By default (`NULL`) a temporary directory is created for this.
+    #'   Path to the Stan template file. Defaults to `stan/clda_tmpl.stan`.
+    #' @param stan_dir (`character(1)` or `NULL`)\cr
+    #'   Directory for generated/compiled Stan files. A temporary directory is
+    #'   used when `NULL`.
     #' @param compile (`logical(1)`)\cr
-    #'   Whether or not to directly compile the model.
-    #' @param ... (`any`)\cr
-    #'   Additional arguments passed to `cmdstanr::cmdstan_model()`.
+    #'   Whether to compile the Stan model immediately after writing it.
+    #' @param ... Additional arguments forwarded to `cmdstan_model()`.
+    #' @returns A new `CldaSplineModel` object (invisibly).
     initialize = function(data,
                           vars = list(outcome = "y", time = "time", trt = "trt", id = "usubjid"),
                           visits,
@@ -109,22 +143,20 @@ CldaSplineModel = R6Class(
       self$visits = visits
       private$num_inner_knots = num_inner_knots
       self$set_data(data, vars)
-      self$set_priors(priors)
+      self$set_priors(priors, compile = compile, ...)
       
       return(invisible(self))
     },
-
+    
     #' @description
-    #' Set (new) data to be analyzed
-    #' 
-    #' @param data (`data.frame()`)\cr
-    #'   The data that should be analyzed.
-    #' @param vars (`list()`)\cr
-    #'   A named list of strings containing the following elements:
-    #'   - `outcome`: name of the outcome variable
-    #'   - `time`: name of the time variable
-    #'   - `trt`: name of the treatment variable
-    #'   - `id`: name of the variable identifying subjects
+    #' Set or update the data and variable mapping.
+    #'
+    #' @param data (`data.frame`)\cr
+    #'   New data frame. Must contain all columns named in `vars`.
+    #' @param vars (`list(4)` or `NULL`)\cr
+    #'   Variable mapping (see `$initialize()`). If `NULL`, the existing
+    #'   mapping in `self$vars` is reused.
+    #' @returns The object itself (invisibly).
     set_data = function(data, vars = NULL) {
       if (is.null(vars)) vars = self$vars
       
@@ -133,34 +165,35 @@ CldaSplineModel = R6Class(
       chk$assert_data_frame(data, min.cols = 3)
       chk$assert_subset(unlist(vars, use.names = FALSE), colnames(data))
       
-      # Also check that data types are correct
       chk$assert_numeric(data[[vars$outcome]])
       chk$assert_numeric(data[[vars$time]])
       if (!is.null(vars$trt)) chk$assert_factor(data[[vars$trt]])
-      # ID variable not clear how to check, so no checks
-
-      # Assign new objects
+      
       self$data = data
       self$vars = vars
       
-      # Update model definition (if it changes)
       private$define_model(private$num_inner_knots, self$vars, self$visits)
       
       return(invisible(self))
     },
-
+    
     #' @description
-    #' Set (new) priors for the model
-    #' 
-    #' @param priors (`list()`)\cr
-    #'   A named list of strings containing the following elements:
-    #'   - `b_intercept`: prior for the b_intercept
-    #'   - `b_ref`: prior for the control/reference group regression coefficients
-    #'   - `b_trt`: prior for the treatment group regression coefficients
-    #'   - `sd_err`: prior for the residual standard deviation
-    #'   - `sd_u`: prior for the standard deviations of the subject-specific effects
-    #'   - `L_u`: prior for the (Cholesky factor of the) correlation matrix of the
-    #'            subject-specific effects
+    #' Set or update the prior specifications and optionally rewrite/recompile
+    #' the Stan model.
+    #'
+    #' @param priors (`list(6)`)\cr
+    #'   Named list of Stan prior strings. Required elements: `b_intercept`
+    #'   (`character(1)`), `b_ref` (`character(1)`), `b_trt` (`character(1)`),
+    #'   `sd_err` (`character(1)`), `sd_u` (`character(1)`), `L_u` (`character(1)`).
+    #'   Each value is a Stan distribution expression (RHS of the tilde), e.g.
+    #'   `"normal(0, 1)"`.
+    #' @param update (`logical(1)`)\cr
+    #'   If `TRUE` (default), regenerate the Stan file and call
+    #'   `$update_stan_model()`.
+    #' @param compile (`logical(1)`)\cr
+    #'   Whether to compile the Stan model after updating it.
+    #' @param ... Additional arguments forwarded to `cmdstan_model()`.
+    #' @returns The object itself (invisibly).
     set_priors = function(priors, update = TRUE, compile = FALSE, ...) {
       chk$assert_list(priors, types = "character", len = 6)
       chk$assert_set_equal(
@@ -170,7 +203,7 @@ CldaSplineModel = R6Class(
       chk$assert_flag(update)
       
       self$priors = priors
-
+      
       if (update) {
         private$write_stan_file()
         self$update_stan_model(compile = compile, ...)
@@ -178,19 +211,22 @@ CldaSplineModel = R6Class(
         return(invisible(self))
       }
     },
-
+    
     #' @description
-    #' Compile the Stan model.
-    #' @param ... (`Any`)\cr
-    #'   Arguments passed to `CmdStanModel$compile()` method except for `dir`.
+    #' Compile the Stan model executable.
+    #' @param ... Additional arguments forwarded to `$compile()`.
+    #' @returns The object itself (invisibly).
     compile_stan_model = function(...) {
       self$stan_model$compile(dir = self$stan_dir, ...)
       return(invisible(self))
     },
-
+    
     #' @description
-    #' Update the Stan model.
-    #' Primarily used when setting new priors.
+    #' (Re-)load the Stan model from `self$stan_file` via \pkg{cmdstanr}.
+    #' @param compile (`logical(1)`)\cr
+    #'   Whether to compile the model.
+    #' @param ... Additional arguments forwarded to `cmdstan_model()`.
+    #' @returns The object itself (invisibly).
     update_stan_model = function(compile = FALSE, ...) {
       self$stan_model = cmdstan_model(
         self$stan_file,
@@ -200,23 +236,23 @@ CldaSplineModel = R6Class(
       )
       return(invisible(self))
     },
-
+    
     #' @description
-    #' Prepare the data list required for the Stan program
+    #' Assemble the list of data objects required by the Stan model.
+    #' @returns (`list()`)\cr
+    #'   Named list suitable for passing to `$mcmc_sample()`.
     make_standata = function() {
-      # Remove NA rows for Stan
       dt = na.omit(self$data)
       
-      # Design matrices for population and subject-specific effects
       X = model.matrix(self$formula, data = dt)
       Z = model.matrix(self$re_formula, data = dt)
-
-      # Prepare Stan data
+      
       standata = list(
         N = nrow(dt),
         M = uniqueN(dt[[self$vars$id]]),
         Y = dt[[self$vars$outcome]],
         X = X,
+        Z = Z,
         K = ncol(X),
         Kc = ncol(X) - 1,
         K_grp = if (is.null(self$vars$trt)) 0 else (ncol(X) - 1) / 2,
@@ -224,21 +260,28 @@ CldaSplineModel = R6Class(
         J = as.integer(factor(dt[[self$vars$id]])),
         NC = ncol(Z) * (ncol(Z) - 1) / 2
       )
-
-      # Data for subject-specific effects needs to be provided as separate vectors
-      standata_re = lapply(1:ncol(Z), \(j) Z[, j])
-      names(standata_re) = paste0("Z_", 1:ncol(Z))
-
-      # Put everything together
-      standata = c(standata, standata_re)
-
+      
       return(standata)
     },
     
     #' @description
-    #' Run Stan's MCMC sampling algorithm.
-    #' By default (`NULL`) data is created via `make_standata()` method.
-    #' See `cmdstanr::sample()` method for detailed documentation of this and all other arguments.
+    #' Draw posterior samples via Hamiltonian Monte Carlo.
+    #' @param data (`list()` or `NULL`)\cr
+    #'   Stan data list. If `NULL`, `$make_standata()` is called automatically.
+    #' @param chains (`integer(1)`)\cr
+    #'   Number of Markov chains.
+    #' @param parallel_chains (`integer(1)`)\cr
+    #'   Number of chains to run in parallel.
+    #' @param iter_warmup (`integer(1)`)\cr
+    #'   Number of warmup iterations per chain.
+    #' @param iter_sampling (`integer(1)`)\cr
+    #'   Number of sampling iterations per chain.
+    #' @param refresh (`integer(1)`)\cr
+    #'   Interval (in iterations) at which progress is printed.
+    #' @param show_exceptions (`logical(1)`)\cr
+    #'   Whether to print Stan exception messages.
+    #' @param ... Additional arguments forwarded to `$sample()`.
+    #' @returns A `CmdStanMCMC` object.
     mcmc_sample = function(data = NULL,
                            chains = 4,
                            parallel_chains = 4,
@@ -268,18 +311,13 @@ CldaSplineModel = R6Class(
     }
   ),
   
-
+  
   private = list(
-    # Number of inner knots for the spline
-    # Set once at model initialization and must not be changed afterwards
+    # Number of inner knots — set once at initialization
     num_inner_knots = NULL,
     
-    # Setup spline object and model formulas
     define_model = function(num_inner_knots, vars, visits) {
-      # Create model formulas and spline object
       if (num_inner_knots == 0) {
-        # Estimate an ordinary linear model in case of 0 knots
-        spline_knots = NULL
         spline_obj = NULL
         
         form_str = sprintf("%s ~ 1 + %s", vars$outcome, vars$time)
@@ -290,7 +328,6 @@ CldaSplineModel = R6Class(
         
         re_form = as.formula(sprintf("~ 1 + %s", vars$time))
       } else {
-        # Estimate a spline model
         spline_knots = make_knot_locations(visits, num_inner_knots)
         inner_knots = spline_knots$inner_knots
         boundary_knots = spline_knots$boundary_knots
@@ -317,55 +354,25 @@ CldaSplineModel = R6Class(
           vars$time
         ))
       }
-
+      
       self$spline = spline_obj
       self$formula = form
       self$re_formula = re_form
-
+      
       return(invisible(self))
     },
-
-    # Write the Stan file for the specified model
+    
     write_stan_file = function() {
-      Z = model.matrix(self$re_formula, data = self$data)
-      Q = ncol(Z)
-
-      # functions block
-      funs_loglik_uz_args = sprintf("vector u_%d, vector z_%d", 1:Q, 1:Q) |>
-        paste0(collapse = ",\n                   ")
-
-      funs_loglik_uz_calc = sprintf("u_%d[j[i]] * z_%d[i]", 1:Q, 1:Q) |>
-        paste0(collapse = " + ")
-
-      # data block
-      data_Z_vectors = sprintf("vector[N] Z_%d;", 1:Q) |>
-        paste0(collapse = "\n  ")
-
-      # transformed parameters block
-      trafoparams_u_init = sprintf("vector[M] u_%d;", 1:Q) |>
-        paste0(collapse = "\n  ")
-
-      trafoparams_u_get = sprintf("u_%d = u[, %d];", 1:Q, 1:Q) |>
-        paste0(collapse = "\n  ")
-
-      # model block (priors)
-      model_prior_intercept = self$priors$b_intercept
-      model_prior_b_ref = self$priors$b_ref
-      model_prior_b_trt = self$priors$b_trt
-      model_prior_sd_err = self$priors$sd_err
-      model_prior_sd_u = self$priors$sd_u
-      model_prior_L_u = self$priors$L_u
-
-      # model block (likelihood)
-      model_loglik_uZ_args = sprintf("u_%d, Z_%d", 1:Q, 1:Q) |>
-        paste0(collapse = ",\n    ")
-
-      # Write Stan file
-      brew(self$stan_tmpl_file, self$stan_file)
-
+      subs = list(
+        prior_b_intercept = self$priors$b_intercept,
+        prior_b_ref       = self$priors$b_ref,
+        prior_b_trt       = self$priors$b_trt,
+        prior_sd_err      = self$priors$sd_err,
+        prior_sd_u        = self$priors$sd_u,
+        prior_L_u         = self$priors$L_u
+      )
+      write_stan_file(self$stan_tmpl_file, self$stan_file, subs)
       return(self$stan_file)
     }
   )
 )
-
-
