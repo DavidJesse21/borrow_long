@@ -1,0 +1,9 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*.pdf
+simulation/packages.rds
+simulation/copy_paste.R
+simulation/test/*.rds
+snippets.stan
